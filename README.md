@@ -1,10 +1,17 @@
 # nitpix
 
-Delivery QC for video, audio, stills and image sequences, reviewed frame by frame on the source media in a desktop app (macOS now; 64-bit Windows and Linux are kept possible).
+Delivery QC for video, audio, stills and image sequences, reviewed frame by frame on the source media, and a preview of that media on the stage it is made for. A desktop app for macOS (64-bit Windows and Linux are kept possible).
 
-Scan a delivery, compare it against a delivery spec, then confirm or dismiss every automated finding frame-accurately. Playback is embedded libmpv showing the source file itself (ProRes, DNxHR, NotchLC, HAP, EXR/DPX sequences): no proxies, no transcode. Optionally hand an asset to IINA on a Mac. At the end, export a signed-off report.
+![Mapping, Surfaces tab: a generated stage with a curved LED wall and two side screens, all showing one clip through their own UVs](docs/images/surfaces.jpg)
+*Mapping: the project's clip on an imported stage, each screen through its own UVs, while it plays.*
 
-Source media is only ever **read**. Everything the app writes goes inside the project folder.
+- **QC a delivery.** Scan files against a delivery spec (codec, raster, frame rate, colour tags, loudness, alpha and more) and detect black, freeze, flash, silence and clipping. Confirm or dismiss every finding on the exact frame, add notes and sign off.
+- **Play the source itself.** Embedded libmpv plays ProRes, DNxHR, NotchLC, HAP and EXR/DPX sequences directly: no proxies, no transcode. Optionally hand an asset to IINA.
+- **See it on the stage.** Import OBJ and FBX models, put the clip on their surfaces through their own UVs, and move objects into place.
+- **Preview one projector.** Place and aim a virtual projector; nearer surfaces block it.
+- **Report.** Export CSV, JSON or PDF reports with every check, decision and note.
+
+Source media and model files are only ever **read**. Everything the app writes goes inside the project folder.
 
 ---
 
@@ -21,6 +28,19 @@ It downloads the latest release, puts nitpix in Applications and opens it. Insta
 Or download `nitpix-<version>.dmg` from the latest GitHub release and drag nitpix to Applications. That copy is flagged by the browser, so the first launch needs **System Settings ▸ Privacy & Security ▸ Open Anyway** (older macOS: right-click ▸ Open). The proper fix is an Apple Developer ID signature and notarisation, which nitpix does not have yet.
 
 Either way the app is self-contained (ffmpeg, ffprobe, libmpv and Qt are inside) and built for Apple Silicon.
+
+## A closer look
+
+![Review: a clip with measured problems and a detection awaiting a decision, its position marked on the timeline](docs/images/review.jpg)
+*Review: measured results and automated detections, each confirmed or dismissed on the frame, with audio and luma lanes under the picture.*
+
+![Mapping, Surfaces tab: one side screen selected, with move arrows in the view and its Position offset in the inspector](docs/images/positioning.jpg)
+*Moving a surface: drag the arrows or the X / Y / Z numbers. Offsets are in metres from where the model file put it; 0 is as imported.*
+
+![Mapping, Projectors tab: one projector casting the clip onto the cyc, with the screens in front casting shadows](docs/images/projectors.jpg)
+*One virtual projector: throw ratio, native raster and aim; surfaces in front of others cast shadows.*
+
+The screenshots come from the packaged app, on a generated project (`tools/make_showcase.py`): generated geometry and media, nothing from a real show.
 
 ## Getting media in
 
@@ -88,9 +108,10 @@ To use it:
    - **Replace stage…** swaps the whole stage for other files. The current stage stays until they have been read, then is replaced once with every file that could be used. If none could be used, or you cancel, the stage is unchanged.
    - **Remove** takes one file's objects (and their assignments) off the stage. Use the button under the list when the selection comes from one file, or right-click the file's row. The file on disk is never changed.
 3. Find objects in the list, grouped by model file (two files with the same name show their folder too). Clicking a file's row selects its objects. **Filter objects** matches names and paths (Esc clears it), and **Select shown** selects everything the filter shows. ⌘/⇧-click selects several. Filtering never changes the selection or assignments; the panel says when part of the selection is hidden.
-4. The panel below the list says what is selected, how much of it already shows the clip, and which clip **Apply clip to N selected** will use. **Clear N** returns objects to neutral, and **Apply to all N with UVs** assigns every object that can show media.
+4. The panel below the list says what is selected, how much of it already shows the clip, and which clip **Apply clip to N selected** will use. **Clear clip** returns the selected objects to neutral (they stay on the stage), and **Apply to all N with UVs** assigns every object that can show media.
 5. Pick which of the objects' own UV sets to use. For objects already showing the clip the change applies at once. If the chosen set runs outside the image, the panel says how much of the surface is, or would be, neutral; its tooltip has the exact ranges.
-6. Use the usual transport keys (Space, ← →, ⇧← ⇧→, Home, End) and the timeline. Drag to orbit, right-drag or ⇧-drag to pan, scroll to zoom: the hint under the view goes once you have used it. **F** (Frame all) fits the whole stage in view; **Reset view** also returns to the front.
+6. **Move objects into place** with **Position** under the list: X, Y and Z are metres along the world axes (X right, Y up, Z towards the Front view) from where the model file put the object, so 0 is as imported. Type a value, drag a number sideways (⇧ fine, ⌘ coarse), use its arrows, or drag the coloured arrows on the selection in the view: a drag is a preview until you let go, Esc cancels, and each change is one Undo step. With several objects selected they all move by the same amount, keeping their layout; an axis where their offsets differ reads *mixed* (typing a value there lines them up). Objects without UVs move too. **Reset placement** puts the selection back as imported. Only the position changes: the file's rotation, scale, UVs and the model file itself are untouched.
+7. Use the usual transport keys (Space, ← →, ⇧← ⇧→, Home, End) and the timeline. Drag to orbit, right-drag or ⇧-drag to pan, scroll to zoom: the hint under the view goes once you have used it. **F** (Frame all) fits the whole stage in view; **Reset view** also returns to the front.
 
 Rules and current limits:
 
@@ -110,9 +131,10 @@ Rules and current limits:
 Mapping keeps its setup in the project, so closing and reopening (or copying the project folder to another Mac) brings it back.
 
 - **Model files are copied into the project** as they are added, to `<project>.nitpix/models/<id>/`. The id comes from the file's contents, so two different `screen.obj` files never overwrite each other, and the same file added twice is stored once. OBJ material libraries (`mtllib`) in the model's own folder are copied beside it. A library that is missing, or outside that folder, is named in the import note. Textures are not copied: Mapping does not draw them. Your original files are only ever read. Where each one came from is recorded, but nothing needs it again.
-- **The setup is saved** shortly after each change: the files on the stage, in order, with their ids; UV assignments and UV sets; the clip; the tab; the projector; and the camera. A drag or a run of edits is one save. A last save happens when you close the project or quit. The top bar says **Saved in project**, **Saving…** or **Not saved**. When a save fails (a locked or read-only project, a full disk), the reason is shown with **Retry save**. Your setup stays as it is in the window, and the last saved one is untouched.
+- **The setup is saved** shortly after each change: the files on the stage, in order, with their ids; UV assignments and UV sets; object positions; the clip; the tab; the projector; and the camera. Object positions are kept by the file's id and the object's place in it (never by name or list row); a drag is saved only once you let go. A drag or a run of edits is one save. A last save happens when you close the project or quit. The top bar says **Saved in project**, **Saving…** or **Not saved**. When a save fails (a locked or read-only project, a full disk), the reason is shown with **Retry save**. Your setup stays as it is in the window, and the last saved one is untouched.
 - **Reopening restores it.** The first time you open Mapping in a project, its kept model files are read again in the background, as when adding them, and the saved clip comes back too. Imports that fail or are cancelled never change what is saved. Nothing is saved while a restore is under way.
-- **When a kept model is missing or has changed,** it is listed as *missing* with the reason, and its saved assignments are held back, not dropped. Right-click it to relink it to a file, try again, or take it off the stage. Its assignments come back only if the new file is the same model (same contents). Otherwise it is added without them, and the note says why.
+- **When a kept model is missing or has changed,** it is listed as *missing* with the reason, and its saved assignments and object positions are held back, not dropped. Right-click it to relink it to a file, try again, or take it off the stage. They come back only if the new file is the same model (same contents). Otherwise it is added without them, and the note says why.
+- **Setups from 0.8.1 and earlier** open with every object as imported. A setup saved by this version can't be read by older ones, which set it aside rather than lose its object positions.
 - **A saved setup that cannot be read** (from a newer nitpix, or damaged) is left as it is: Mapping starts empty and says so. Anything you then set up is saved beside it; the unreadable copy is set aside, not overwritten.
 - **Removing a file** takes it off the stage and out of the saved setup. Its copy stays in `models/`, and the original is never touched. Unused copies are not cleaned up automatically.
 - **Clips are not copied.** They stay where they are, as for QC, and a moved or missing clip is reported the usual way. A project folder copied to another Mac brings its models with it, not its media.
@@ -128,7 +150,7 @@ Setting one up:
 3. **Aim it.** **Pick target**, then move over the stage: a marker follows the nearest surface under the pointer, with its name, its distance from the projector and whether something nearer blocks the projector's line to it. Click to aim there (its position and roll stay); empty space changes nothing; a drag still orbits; Esc cancels.
 4. **Size the image.** **Throw ratio** is distance ÷ image width: at 6 m, 1.5 : 1 gives a 4 m wide image, and a 1920 × 1080 **native raster** makes it 2.25 m high. The angle is shown, derived from it. The raster is the beam's shape and never follows the clip; **Content** says how the clip sits in it (**Fit** keeps its shape, and the bars beside or above it project nothing; **Stretch** fills the raster). The inspector shows the distance to the target, the image's size there and its size per pixel. Those are for a flat surface square to the beam at that distance; where the middle of the beam actually meets a surface is shown separately. **Roll** turns the image about the aim. **Grid** draws a framing grid over the projected clip (not saved).
 5. **Inspect.** **Look through** shows the stage from the projector, with a banner; navigation is paused until you **Exit** (or Esc), and your view comes back exactly as it was. **Frustum** draws the beam's edges and image outline: an overlay that lights and blocks nothing, like the projector's body, target marker and arrows.
-6. **Undo.** Every committed change (a number, a drag, an aim, add or remove) is one step: **Undo** / **Redo** in the inspector, or ⌘Z / ⇧⌘Z in this tab while no text field has the keys. The history starts afresh with each project.
+6. **Undo.** Every committed change (a number, a drag, an aim, add or remove) is one step: **Undo** / **Redo** in the inspector, or ⌘Z / ⇧⌘Z while no text field has the keys. Projector edits and object moves share one history, so Undo takes back the latest of either, in either tab. The history starts afresh with each project.
 
 Numbers apply on Enter, on leaving the field (clicking the view counts) or on an arrow step, never under the scroll wheel. Enter or Escape hands the keys back to the view, so Space plays again; while you type in a number, Space and number keys stay in the field.
 
@@ -152,7 +174,7 @@ What works and what does not, as tested (generated fixtures, plus a survey of 37
 | **Imports, but shows little or no media** | Objects without UVs (about one model in six in the survey); UVs made for a repeating material or world-scaled rather than laid out for the media (about one in eight was mostly outside the image). The model needs a UV set for the media |
 | **Refused, with a reason** | FBX containing lines or points; files of lines or points only; damaged or empty files; FBX the importer cannot read (it names the FBX version) |
 | **Slow** | Stages of tens of thousands of objects: each object is drawn separately, so 20,000 objects run at about 8 frames/s and a 135,000-object venue model at about 1 frame/s (it also needed 14 GB). Export the screens you need, or join meshes that share a surface |
-| **Not supported** | Moving, rotating or scaling a model file in nitpix (export it where it belongs); adding one file twice; assigning per material slot; UV offset, scale, repeat or fitting; more than one projector; lens shift, presets or projector data; other formats (glTF, USD, 3DS, Alembic) |
+| **Not supported** | Rotating or scaling objects in nitpix (moving them is supported; export rotation and scale where they belong); adding one file twice; assigning per material slot; UV offset, scale, repeat or fitting; more than one projector; lens shift, presets or projector data; other formats (glTF, USD, 3DS, Alembic) |
 
 `tests/fixtures/scenes/` has small generated stages to try it with (`stage.fbx`, `stage_cm_zup.fbx`, `stage.obj`). They include three screens, a floor, a truss without UVs, instances, duplicate names, a mirrored panel and UVs that run past 0–1. `uvedge.fbx` has UVs at and past the image's edge, tiled UVs and an object with two different UV sets. `parts/` is one stage exported as separate files: a centre screen (OBJ), side screens placed by their FBX node transforms (one authored in centimetres, Z up), a venue, and two `screen.obj` files in different folders. Add them together to try a composed stage. `projector/` (from `tools/scenes/make_projector_fixtures.py`) has stages without any UVs for the projector: a wall with a nearer occluder, a square facing away, a plaque 5 cm proud of the wall, a surface behind the projector, and a curved surface.
 
