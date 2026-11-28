@@ -392,6 +392,45 @@ class Screens(unittest.TestCase):
         self.assertEqual((m.search.text(), m.f_result.currentIndex(), m.summary.text()), ("", 0, "2 assets"))
         self.assertFalse(m.empty_lab.isVisibleTo(m))
 
+    def test_back_in_review_keeps_unchanged_panes_and_rebuilds_changed_ones(self):
+        w, rv = self.win, self.win.review
+        w.show_asset(self.aid)
+        rv.seek(30)
+        built = rv.checks_scroll.widget()
+        rv.release_playback()                                                    # Mapping had the player
+        rv.seek(40)
+        w.show_view("review")
+        self.assertIs(rv.checks_scroll.widget(), built)                          # nothing changed: not rebuilt
+        self.assertIn(rv.ctx.label(40), rv.note_at.text())                       # but the note position follows
+        self.win.session.project.replace_findings(self.aid, [])                  # e.g. re-checked meanwhile
+        rv.release_playback()
+        w.show_view("review")
+        self.assertIsNot(rv.checks_scroll.widget(), built)                       # changed: rebuilt, never stale
+        self.assertEqual(rv.tabs.tabText(0), "Checks")
+
+    def test_media_keeps_scroll_selection_and_current_row_across_visits(self):
+        p, w, m = self.win.session.project, self.win, self.win.media
+        for i in range(60):
+            p.upsert_asset(f"/m/clip{i:02d}.mov", kind="video", name=f"clip{i:02d}.mov", fps="25/1", frames=10, duration=0.4,
+                           scan_state="done")
+        w.resize(1100, 650)
+        w.show_view("media")
+        self.app.processEvents()
+        bar = m.table.verticalScrollBar()
+        bar.setValue(bar.maximum() // 2)
+        at, model = bar.value(), m.model.rows
+        m.table.selectRow(30)
+        sel = m.selected_ids()
+        w.show_view("dashboard")
+        w.show_view("media")                                                     # unchanged: not rebuilt at all
+        self.assertIs(m.model.rows, model)
+        self.assertEqual((bar.value(), m.selected_ids()), (at, sel))
+        p.upsert_asset("/m/new.mov", kind="video", name="new.mov", fps="25/1", frames=10, duration=0.4, scan_state="done")
+        w.show_view("dashboard")
+        w.show_view("media")                                                     # changed: rebuilt, state kept
+        self.assertEqual(m.model.rowCount(), 63)
+        self.assertEqual((bar.value(), m.selected_ids(), m.current_id()), (at, sel, sel[0]))
+
     def test_review_screen_stays_narrow(self):
         # a very long name and path must elide, not force the window wider than a laptop screen
         p = self.win.session.project

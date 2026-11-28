@@ -489,7 +489,8 @@ class SettingsScreen(QWidget):
         self.tools.setWordWrap(True)
         form.addRow(QLabel("<b>Tools</b>"))
         form.addRow(self.tools)
-        self.fix_btn = btn("Install missing components…", "", lambda: (deps.check(self), self.refresh(), self.win.refresh_rail()))
+        self.fix_btn = btn("Install missing components…", "", lambda: (deps.check(self), tool_versions(refresh=True),
+                                                                      self.refresh(), self.win.refresh_rail()))
         form.addRow("", self.fix_btn)
         form.addRow(QLabel("<b>Updates</b>"))
         urow = QHBoxLayout()

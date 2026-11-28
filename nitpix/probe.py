@@ -41,18 +41,35 @@ def find_tool(name: str, override: str | None = None) -> str | None:
     return None
 
 
-def tool_versions() -> dict:
+_versions: dict = {}                 # tool name -> (path, file identity, entry): `-version` asked once per binary
+
+
+def tool_versions(refresh: bool = False) -> dict:
+    """ffprobe / ffmpeg: found or not, where, and their version line. Finding a tool is a few file checks;
+    its version is a subprocess (about 50 ms each), so it is asked again only when the binary found is a
+    different file (installed, upgraded, moved) or when `refresh` says so."""
     out = {}
     for t in ("ffprobe", "ffmpeg"):
         p = find_tool(t)
         if not p:
+            _versions.pop(t, None)
             out[t] = {"available": False, "path": None, "version": None}
+            continue
+        try:
+            st = os.stat(p)
+            ident = (st.st_ino, st.st_size, st.st_mtime_ns)
+        except OSError:
+            ident = None
+        hit = _versions.get(t)
+        if not refresh and hit and hit[0] == p and hit[1] == ident and ident is not None:
+            out[t] = dict(hit[2])
             continue
         try:
             v = subprocess.run([p, "-version"], capture_output=True, text=True, timeout=10).stdout.split("\n")[0]
         except Exception as e:
             v = f"error: {e}"
         out[t] = {"available": True, "path": p, "version": v}
+        _versions[t] = (p, ident, dict(out[t]))
     return out
 
 

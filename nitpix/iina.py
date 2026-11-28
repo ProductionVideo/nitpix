@@ -68,6 +68,27 @@ LAUNCH_TIMEOUT = 10.0  # seconds to wait for the socket and for the file to load
 PAUSE_SETTLE = 1.2     # seconds after load during which IINA may still unpause on its own
 
 
+
+_plists: dict = {}                       # Info.plist path -> (mtime, version): IINA's is large XML, read once
+
+
+def _bundle_version(plist: str) -> str | None:
+    try:
+        mtime = os.stat(plist).st_mtime_ns
+    except OSError:
+        return None
+    hit = _plists.get(plist)
+    if hit and hit[0] == mtime:
+        return hit[1]
+    try:
+        import plistlib
+        with open(plist, "rb") as f:
+            version = plistlib.load(f).get("CFBundleShortVersionString")
+    except Exception:
+        version = None
+    _plists[plist] = (mtime, version)
+    return version
+
 class IINAUnavailable(Exception):
     pass
 
@@ -170,15 +191,7 @@ class IINABridge:
         # NITPIX_ALLOW_NON_MAC lets developers test the bridge with a stand-in launcher that runs mpv.
         is_mac = platform.system() == "Darwin" or os.environ.get("NITPIX_ALLOW_NON_MAC") == "1"
         cli = self.cli_path()
-        version = None
-        if cli:
-            plist = os.path.join(os.path.dirname(os.path.dirname(cli)), "Info.plist")
-            try:
-                import plistlib
-                with open(plist, "rb") as f:
-                    version = plistlib.load(f).get("CFBundleShortVersionString")
-            except Exception:
-                version = None
+        version = _bundle_version(os.path.join(os.path.dirname(os.path.dirname(cli)), "Info.plist")) if cli else None
         reason = None
         if not is_mac:
             reason = "IINA is a macOS app. This machine is not running macOS, so the built-in player is used instead."

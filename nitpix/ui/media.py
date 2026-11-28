@@ -209,15 +209,27 @@ class MediaScreen(QWidget):
         lay.addLayout(srow)
 
     def set_rows(self, rows, check_hits=None):
-        sel = self.selected_ids()
+        rows = list(rows)
+        hits = set(check_hits) if check_hits is not None else None
+        if rows == self.model.rows and (hits is None or hits == getattr(self.proxy, "check_hits", None)):
+            self._summary()                           # nothing changed: selection, scroll and focus stay as they are
+            return
+        sel, cur = self.selected_ids(), self.current_id()
+        bars = (self.table.verticalScrollBar().value(), self.table.horizontalScrollBar().value())
         self.model.set_rows(rows)
-        if check_hits is not None:
-            self.proxy.check_hits = set(check_hits)
+        if hits is not None:
+            self.proxy.check_hits = hits
         self.proxy.invalidateFilter()
         self._summary()
+        sm = self.table.selectionModel()
         for r in range(self.proxy.rowCount()):
-            if self.proxy.data(self.proxy.index(r, 0), Qt.ItemDataRole.UserRole)["id"] in sel:
+            aid = self.proxy.data(self.proxy.index(r, 0), Qt.ItemDataRole.UserRole)["id"]
+            if aid in sel:
                 self.table.selectRow(r)
+            if aid == cur:
+                sm.setCurrentIndex(self.proxy.index(r, 0), sm.SelectionFlag.NoUpdate)
+        self.table.verticalScrollBar().setValue(bars[0])
+        self.table.horizontalScrollBar().setValue(bars[1])
 
     def visible_ids(self) -> list[int]:
         return [self.proxy.data(self.proxy.index(r, 0), Qt.ItemDataRole.UserRole)["id"] for r in range(self.proxy.rowCount())]

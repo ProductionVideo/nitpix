@@ -241,6 +241,7 @@ class ReviewScreen(QWidget):
         self.ctx = None
         self.focus_idx = -1
         self.order: list[int] = []   # asset ids, for prev/next
+        self._tabs_shown = None      # _tabs_key() of what the panes were last built from
         self.note_draft = None       # the note being written: asset_id, frame, text, severity, range (id when editing)
         self.note_drafts = {}        # unsaved notes left on other assets, by asset id
         self._focus_note = False     # put the cursor in the note box on the next render (n, Edit)
@@ -453,7 +454,10 @@ class ReviewScreen(QWidget):
         self._render_header()
         self.timeline.set_asset(a, self.ctx)
         self.timeline.set_frame(self.frame)
-        self._render_tabs()
+        if self._tabs_key() != self._tabs_shown:      # back from Mapping, nothing changed: keep the panes
+            self._render_tabs()
+        else:
+            self._note_position()
         self._reserve_tc()
         self._update_tc()
         self._nav_buttons()
@@ -700,7 +704,22 @@ class ReviewScreen(QWidget):
     def _marker(self, kind, mid):
         self.tabs.setCurrentIndex(0 if kind == "finding" else 1)
 
+    def _tabs_key(self):
+        """Everything the Checks, Notes and Metadata panes show, to tell whether a rebuild would change them."""
+        a = self.asset
+        return (a["id"], repr(a["findings"]), repr(a["notes"]), a.get("scan_state"), a.get("scan_error"), a.get("kind"),
+                a.get("in_frame"), a.get("out_frame"), repr(a.get("metadata")), a.get("exists"), self.focus_idx)
+
+    def _note_position(self):
+        """The New note form's position, which follows the playhead between rebuilds."""
+        d = self.note_draft
+        try:
+            self.note_at.setText("at " + self.ctx.label(d["frame"] if d else self.frame))
+        except (AttributeError, RuntimeError, KeyError):
+            pass
+
     def _render_tabs(self):
+        self._tabs_shown = self._tabs_key()
         a = self.asset
         # checks
         box = QWidget()
@@ -801,7 +820,7 @@ class ReviewScreen(QWidget):
         fl = QVBoxLayout(form)
         row = QHBoxLayout()
         row.addWidget(QLabel("<b>Edit note</b>" if d and d.get("id") else "<b>New note</b>"))
-        at = ElideLabel("at " + self.ctx.label(d["frame"] if d else self.frame))
+        at = self.note_at = ElideLabel("at " + self.ctx.label(d["frame"] if d else self.frame))
         at.setFont(theme.mono(11))
         at.setProperty("muted", True)
         row.addWidget(at, 1)
