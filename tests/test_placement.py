@@ -127,7 +127,7 @@ class Screen(unittest.TestCase):
         k = self.keys["Centre"]
         ms.select([k])
         pp = ms.place_panel
-        self.assertTrue(pp.isEnabled())
+        self.assertTrue(all(s.isEnabled() for s in pp.spins))
         self.assertEqual(pp.scope.text(), "moves this object")
         clip_loads = []
         ms.view.load = lambda *a: clip_loads.append(a)                             # geometry moves never reload the clip
@@ -172,7 +172,7 @@ class Screen(unittest.TestCase):
         ms.placer.commit("y")
         self.assertEqual([ms.stage.offset(k)[1] for k in (left, right, truss)], [0.5, 0.5, 0.5])
         self.assertEqual(pp.spins[1].value(), 0.5)
-        pp.spins[0].lineEdit().setText("2")                                        # typed on a mixed axis: lines them up
+        pp.spins[0].lineEdit().setText("2")                                        # typed on a mixed axis: the same offset for each
         pp.spins[0].interpretText()
         self.assertEqual({ms.stage.offset(k)[0] for k in (left, right, truss)}, {2.0})
         self.assertFalse(pp.spins[0].mixed)
@@ -223,6 +223,39 @@ class Screen(unittest.TestCase):
         cmd_z(shift=True)
         cmd_z(shift=True)
         self.assertEqual((ms.stage.offset(k), ms.projector is not None), ((0.0, 0.5, 0.0), True))
+
+    def test_undo_follows_the_shared_history_whatever_is_selected(self):
+        ms, _session = self.staged()
+        k = self.keys["Badge"]
+        pp, prj = ms.place_panel, ms.proj_panel
+        self.assertFalse(pp.undo_btn.isEnabled())
+        self.assertIn("Nothing to undo", pp.undo_btn.toolTip())
+        ms.select([k])
+        pp.spins[0].setValue(0.25)
+        ms.select([])                                                              # nothing selected: editing off, history on
+        self.assertFalse(any(s.isEnabled() for s in pp.spins) or pp.reset_btn.isEnabled())
+        self.assertTrue(pp.undo_btn.isEnabled())
+        self.assertIn("Move X", pp.undo_btn.toolTip())
+        ms.tabs.setCurrentIndex(1)
+        ms.add_projector()
+        ms.remove_projector()
+        for b in (pp.undo_btn, prj.undo_empty):                                    # both tabs name the newest command
+            self.assertIn("Remove projector", b.toolTip())
+        click = lambda b: QTest.mouseClick(b, Qt.MouseButton.LeftButton)
+        ms.tabs.setCurrentIndex(0)
+        click(pp.undo_btn)                                                         # the button = ⌘Z: the projector comes back
+        self.assertIsNotNone(ms.projector)
+        self.assertIn("Add projector", pp.undo_btn.toolTip())
+        self.assertIn("Remove projector", pp.redo_btn.toolTip())
+        click(pp.undo_btn)
+        click(pp.undo_btn)
+        self.assertEqual(ms.stage.offset(k), ZERO)
+        self.assertFalse(pp.undo_btn.isEnabled())
+        self.assertIn("Nothing to undo", prj.undo_btn.toolTip())                    # never a stale command
+        self.assertTrue(pp.redo_btn.isEnabled())
+        ms.reset_project()                                                         # a new project: an empty history, said so
+        self.assertFalse(pp.redo_btn.isEnabled() or prj.undo_empty.isVisible())
+        self.assertIn("Nothing to redo", pp.redo_btn.toolTip())
 
     def test_saved_restored_held_while_missing_and_dropped_mid_drag(self):
         folder = os.path.join(self.tmp, "r.nitpix")

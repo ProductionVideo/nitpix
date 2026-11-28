@@ -347,6 +347,8 @@ class PresetEditor(QWidget):
         self.blockSignals(True)
         self.name.setText(p.get("name") or "")
         self.desc.setText(p.get("description") or "")
+        self.desc.setCursorPosition(0)                     # a long description reads from its start
+        self.desc.setToolTip(p.get("description") or "")
         for (sec, k), w in self.widgets.items():
             cur = (p.get(sec) or {}).get(k)
             t = self.types[(sec, k)]

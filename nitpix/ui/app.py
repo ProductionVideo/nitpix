@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDia
                                QPushButton, QScrollArea, QSpinBox, QStackedWidget, QTableView, QTextEdit, QVBoxLayout,
                                QWidget, QAbstractItemView)
 
-from .. import __version__, defaults, demo, libmpv, reports, service, updates, variant
+from .. import __version__, checks, defaults, demo, libmpv, reports, service, updates, variant
 from ..probe import tool_versions
 from ..store import recent_projects
 from . import deps, display, macaccess, theme
@@ -309,7 +309,11 @@ class DashboardScreen(QWidget):
             self.unchecked.setText(f"{waiting + checking} of {d['assets']['n']} assets not checked yet "
                                    f"({', '.join(x for x in parts if x)}). Fail, Warning and Pass count checked assets only.")
         self.unchecked.setVisible(bool(waiting + checking))
-        top = ", ".join(f"{t['check_key']} ({t['n']} on {t['assets']} assets)" for t in d["top_issues"][:6])
+        tops = d["top_issues"][:6]
+        top = ", ".join(f"{checks.NAMES.get(t['check_key'], t['check_key'])} ({t['n']} on {t['assets']} asset"
+                        f"{'s' if t['assets'] != 1 else ''})" for t in tops)
+        self.issues.setToolTip("To list the assets with one of these, search Media for "
+                               + ", ".join(f"check:{t['check_key']}" for t in tops[:3]) + "." if tops else "")
         self.issues.setText(("Most common problems: " + top) if top else
                             "No problems recorded yet: some assets are still to be checked." if waiting + checking else
                             "No problems recorded yet.")
@@ -349,6 +353,7 @@ class ReportsScreen(QWidget):
         lay.addWidget(self.scope_note)
         self.files = QListWidget()
         self.files.setFont(theme.mono(12))
+        self.files.setToolTip("Reports exported from this project, newest first. Double-click one to show it in the exports folder.")
         self.files.itemActivated.connect(lambda it: self._reveal(it.text()))
         lay.addWidget(self.files, 1)
         so = QFrame()
@@ -368,8 +373,10 @@ class ReportsScreen(QWidget):
         form.addRow("Signed by", self.so_by)
         form.addRow("Note", self.so_note)
         brow = QHBoxLayout()
-        brow.addWidget(btn("Record sign-off", "", self._signoff, primary=True))
-        brow.addWidget(btn("Clear", "", lambda: self._signoff(clear=True), ghost=True))
+        brow.addWidget(btn("Record sign-off", "Records this human decision for the project. It does not change any automated "
+                           "check result.", self._signoff, primary=True))
+        brow.addWidget(btn("Clear", "Removes the recorded sign-off; check results and reviewer decisions stay.",
+                           lambda: self._signoff(clear=True), ghost=True))
         self.so_state = QLabel()
         self.so_state.setProperty("muted", True)
         brow.addWidget(self.so_state, 1)
@@ -382,6 +389,10 @@ class ReportsScreen(QWidget):
         exp = p.safe_path("exports")
         for f in sorted(exp.glob("*"), key=lambda f: f.stat().st_mtime, reverse=True)[:40]:
             self.files.addItem(f.name)
+        if not self.files.count():
+            it = QListWidgetItem("No reports exported yet. Choose what to cover, then Export CSV, JSON or PDF.")
+            it.setFlags(Qt.ItemFlag.NoItemFlags)                 # a note, not a file: never revealed
+            self.files.addItem(it)
         so = p.get_meta("signoff")
         self.so_by.setText((so or {}).get("by") or p.settings.get("reviewer") or "")
         self._show_scope()
@@ -501,6 +512,8 @@ class SettingsScreen(QWidget):
         urow.addStretch(1)
         form.addRow(urow)
         self.auto_updates = QCheckBox("Check for updates when nitpix starts (at most once a day)")
+        self.auto_updates.setToolTip("An app preference for every project on this Mac, kept as soon as you tick it: "
+                                     "Save settings is not needed.")
         self.auto_updates.toggled.connect(lambda on: prefs().setValue("updates/auto", on))
         form.addRow("", self.auto_updates)
         if variant.IS_EXPERIMENTAL:  # updates are the release's business
@@ -513,7 +526,8 @@ class SettingsScreen(QWidget):
             form.addRow("", note)
         row = QHBoxLayout()
         row.addWidget(btn("Save settings", "Saves these settings in this project only", self.save, primary=True))
-        scope = QLabel("Applies to this project. To start new projects with them, use New projects below.")
+        scope = QLabel("Saves the project settings above for this project only (the update check is kept at once, for every "
+                       "project). To start new projects with them, use New projects below.")
         scope.setProperty("faint", True)
         scope.setWordWrap(True)
         row.addWidget(scope, 1)
@@ -1078,12 +1092,16 @@ class MainWindow(QMainWindow):
         self.brand.setVisible(not c)
         self.rail_toggle.setIcon(nav_icon("expand" if c else "collapse", theme.T["muted"], theme.T["accent_ink"]))
         self.rail_toggle.setIconSize(QSize(18, 18))
+        self.rail_toggle.setToolTip("Expand the sidebar" if c else "Collapse the sidebar to icons")
+        self.rail_toggle.setAccessibleName("Expand sidebar" if c else "Collapse sidebar")
         for v, b in self.nav.items():
             b.setText("" if c else VIEW_LABEL[v])
+            b.setAccessibleName(VIEW_LABEL[v])                 # named for screen readers with or without its label
             b.setProperty("iconOnly", c)
             b.style().unpolish(b)
             b.style().polish(b)
         self.close_btn.setText("" if c else "Close project")
+        self.close_btn.setAccessibleName("Close project")
         self.help_lab.setText("?" if c else "?  Shortcuts")
         self.close_btn.setProperty("iconOnly", c)
         self.close_btn.style().unpolish(self.close_btn)

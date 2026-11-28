@@ -5,7 +5,8 @@ A placement is an offset along the world axes from where the object's file put i
 "as imported", and only the object's translation changes (nitpix/stage.py). The fields show the
 selection's offset; when the selected objects are offset differently an axis reads "mixed".
 
-- Typing a value sets that offset for every selected object (on a mixed axis that lines them up).
+- Typing a value gives every selected object that same offset (equal offsets, not equal world positions:
+  objects imported in different places stay in different places).
 - Dragging a field sideways or a move arrow moves every selected object by the same amount, so their
   layout is kept; it is a preview until released, one Undo step after; Escape cancels.
 - The field arrows (or the arrow keys) step every selected object by the same amount.
@@ -21,13 +22,17 @@ from PySide6.QtGui import QUndoCommand, QValidator
 from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from ..stage import MAX_OFFSET, ZERO
-from .projectors import _Spin
+from .projectors import NUMBER_HELP, _Spin, history_tips
 from .review import btn
 from .widgets import ElideLabel
 
 AXES = "XYZ"
 MIXED = "mixed"
-WHERE = "World axes: X right, Y up, Z towards the Front view. 0 is where the model file placed the object."
+WHERE = ("An offset, not a world position: how far the object is moved along the world axes (X right, Y up, Z towards "
+         "the Front view) from where its model file placed it. 0 restores the original position. The model file is never "
+         "changed. (A projector's Body and Target are world positions.)")
+GUIDE = "Metres from imported placement; 0 restores the original position."
+NONE = "Select objects in the list or the view to move them."
 
 
 class PlaceEdit(QUndoCommand):
@@ -95,7 +100,7 @@ class PlacementPanel(QWidget):
         lay.setContentsMargins(0, 6, 0, 0)
         lay.setSpacing(6)
         top = QHBoxLayout()
-        head = QLabel("POSITION")
+        head = QLabel("POSITION OFFSET")
         head.setProperty("faint", True)
         head.setStyleSheet("font-weight: 600; letter-spacing: 1px;")
         head.setToolTip(WHERE)
@@ -103,8 +108,8 @@ class PlacementPanel(QWidget):
         self.scope = ElideLabel("")
         self.scope.setProperty("faint", True)
         top.addWidget(self.scope, 1)
-        self.undo_btn = btn("Undo", "Undo the last placement or projector edit (⌘Z)", self.undo_requested.emit, ghost=True)
-        self.redo_btn = btn("Redo", "Redo (⇧⌘Z)", self.redo_requested.emit, ghost=True)
+        self.undo_btn = btn("Undo", "", self.undo_requested.emit, ghost=True)
+        self.redo_btn = btn("Redo", "", self.redo_requested.emit, ghost=True)
         top.addWidget(self.undo_btn)
         top.addWidget(self.redo_btn)
         lay.addLayout(top)
@@ -118,9 +123,10 @@ class PlacementPanel(QWidget):
             h.setAlignment(Qt.AlignmentFlag.AlignCenter)
             grid.addWidget(h, 0, c)
             s = _PosSpin()
-            s.setToolTip(f"Offset along world {axis} from where the model file placed it, in metres. Type a value to give "
-                         "every selected object that offset; drag sideways or use the arrows to move them all by the same "
-                         "amount. Shift: fine, ⌘/Ctrl: coarse. Esc cancels a drag.")
+            s.setToolTip(f"Offset along world {axis}, in metres from where the model file placed the object. Typing gives "
+                         "every selected object this same offset; dragging or the arrows move them all by the same amount, "
+                         f"so their layout is kept. {NUMBER_HELP}")
+            s.setAccessibleName(f"Position offset {axis}")
             s.enable_dragging()
             s.drag_started.connect(lambda c=c: self._drag_start(c))
             s.dragged.connect(lambda v, c=c: self.dragged.emit(c, v - self._drag_from))
@@ -133,25 +139,29 @@ class PlacementPanel(QWidget):
             self.spins.append(s)
         lay.addLayout(grid)
         bottom = QHBoxLayout()
-        self.note = QLabel("Drag a number sideways, or an arrow in the view, to move.")
+        self.note = QLabel(NONE)
         self.note.setProperty("faint", True)
         self.note.setWordWrap(True)
         self.note.setToolTip(WHERE)
         bottom.addWidget(self.note, 1)
-        self.reset_btn = btn("Reset placement", "Put the selected objects back where their model files placed them",
+        self.reset_btn = btn("Reset placement", "Offsets back to 0: the selected objects return to where their model files placed "
+                             "them. One Undo step. (Reset view only moves the camera.)",
                              self.reset_requested.emit, ghost=True)
         bottom.addWidget(self.reset_btn)
         lay.addLayout(bottom)
         self._drag_from = 0.0
+        self.show_history({})
 
     def _drag_start(self, c):
         self._drag_from = self.spins[c].value()
         self.drag_started.emit()
 
-    def show_state(self, n: int, offsets: list, undo: dict):
-        """`n` objects selected, their offsets; `undo`: can_undo, can_redo, undo_text, redo_text."""
-        self.setEnabled(n > 0)
-        self.scope.setText("" if not n else ("moves this object" if n == 1 else f"moves {n} objects together"))
+    def show_state(self, n: int, offsets: list, undo: dict | None = None):
+        """`n` objects selected and their offsets. The editing controls need a selection; Undo and Redo
+        follow the shared history only (`undo`: can_undo, can_redo, undo_text, redo_text)."""
+        on = n > 0
+        self.scope.setText("" if not on else ("moves this object" if n == 1 else f"moves {n} objects together"))
+        self.note.setText(GUIDE if on else NONE)
         for c, s in enumerate(self.spins):
             vals = {round(d[c], 6) for d in offsets} or {0.0}
             mixed = len(vals) > 1
@@ -160,11 +170,18 @@ class PlacementPanel(QWidget):
             s.setValue(0.0 if mixed else vals.pop())
             s.set_mixed(mixed)
             s.blockSignals(False)
-        self.reset_btn.setEnabled(any(d != ZERO for d in offsets))
-        for b, ok, text in ((self.undo_btn, undo.get("can_undo"), undo.get("undo_text")),
-                            (self.redo_btn, undo.get("can_redo"), undo.get("redo_text"))):
+            s.setEnabled(on)
+        moved = any(d != ZERO for d in offsets)
+        self.reset_btn.setEnabled(moved)
+        if undo is not None:
+            self.show_history(undo)
+
+    def show_history(self, undo: dict):
+        """Undo / Redo from the shared placement and projector history, whatever is selected."""
+        tips = history_tips(undo)
+        for b, ok, tip in ((self.undo_btn, undo.get("can_undo"), tips[0]), (self.redo_btn, undo.get("can_redo"), tips[1])):
             b.setEnabled(bool(ok))
-            b.setToolTip(f"{b.text()} {text}" if ok and text else b.toolTip())
+            b.setToolTip(tip)
 
 
 class Placer(QObject):

@@ -22,6 +22,18 @@ from .widgets import ElideLabel
 HELP = ("A geometric preview: the clip cast from one pinhole projector onto every surface of the stage, UVs or not; "
         "nearer surfaces block it. No brightness, colour, lens shift, focus or calibration. Image sizes are for a "
         "flat surface square to the beam at that distance, not the size on a tilted or curved surface.")
+NUMBER_HELP = "Drag sideways to adjust, or click to type. Shift: fine, ⌘/Ctrl: coarse. Enter finishes; Esc cancels."
+WORLD = "World position in metres: X right, Y up, Z towards the Front view."
+
+
+def history_tips(info: dict) -> tuple:
+    """The Undo and Redo tooltips from the shared history's current state (never a stale command)."""
+    shared = "Surface placements and projector edits share one history, in both tabs."
+    u = f"Undo “{info['undo_text']}” (⌘Z). {shared}" if info.get("can_undo") else f"Nothing to undo. {shared}"
+    r = f"Redo “{info['redo_text']}” (⇧⌘Z). {shared}" if info.get("can_redo") else f"Nothing to redo. {shared}"
+    return u, r
+
+
 FIT_TEXT = {"fit": "Fit (keep the clip's shape)", "stretch": "Stretch to fill"}
 
 
@@ -145,8 +157,8 @@ class ProjectorPanel(QWidget):
         title.setToolTip(HELP)
         top.addWidget(title)
         top.addStretch(1)
-        self.undo_btn = btn("Undo", "Undo the last projector edit (⌘Z)", self.undo_requested.emit, ghost=True)
-        self.redo_btn = btn("Redo", "Redo (⇧⌘Z)", self.redo_requested.emit, ghost=True)
+        self.undo_btn = btn("Undo", "", self.undo_requested.emit, ghost=True)
+        self.redo_btn = btn("Redo", "", self.redo_requested.emit, ghost=True)
         top.addWidget(self.undo_btn)
         top.addWidget(self.redo_btn)
         pl.addLayout(top)
@@ -175,15 +187,16 @@ class ProjectorPanel(QWidget):
         self.pos = [_Spin(-10000, 10000, 2, 0.1, " m") for _ in range(3)]
         self.tgt = [_Spin(-10000, 10000, 2, 0.1, " m") for _ in range(3)]
         for row, (name, spins, field, tip) in enumerate((
-                ("Body", self.pos, "position", "Where the projector's lens is, in the stage's metres (Y up). "
+                ("Body", self.pos, "position", f"Where the projector's lens is. {WORLD} "
                  "Drag the coloured arrows in the view to move it along one axis."),
-                ("Target", self.tgt, "target", "The point it aims at: the middle of the image lands there. "
+                ("Target", self.tgt, "target", f"The point it aims at: the middle of the image lands there. {WORLD} "
                  "Pick target sets it from a surface."))):
             lab = QLabel(name)
             lab.setToolTip(tip)
             grid.addWidget(lab, row + 1, 0)
             for c, s in enumerate(spins):
-                s.setToolTip(tip + " Drag left/right to adjust; click to type. Shift: fine, ⌘/Ctrl: coarse. Esc cancels a drag.")
+                s.setToolTip(f"{tip} {NUMBER_HELP}")
+                s.setAccessibleName(f"{name} {'XYZ'[c]}")
                 s.enable_dragging()
                 s.drag_started.connect(self.scrub_started.emit)
                 s.dragged.connect(lambda _v, f=field, ss=spins, a="XYZ"[c]: self.scrub_preview.emit(
@@ -208,10 +221,10 @@ class ProjectorPanel(QWidget):
         for c in range(1, 4):
             grid.setColumnStretch(c, 1)
         pl.addLayout(grid)
-        drag = QLabel("Drag a Body or Target number sideways to adjust it; click it to type.")
+        drag = QLabel("Body and Target are world positions in metres (Y up). Drag a number sideways, or click to type.")
         drag.setProperty("faint", True)
         drag.setWordWrap(True)
-        drag.setToolTip("Shift: fine. ⌘/Ctrl: coarse. Esc cancels a drag; each drag is one Undo.")
+        drag.setToolTip(f"{WORLD} {NUMBER_HELP} Each drag is one Undo step.")
         pl.addWidget(drag)
 
         pl.addWidget(_head("Image"))
@@ -326,8 +339,7 @@ class ProjectorPanel(QWidget):
     def show_state(self, has_stage, projector, info):
         """Fill the panel from the state (signals held back: this is not an edit). `info`: centre-ray
         facts, undo state and visibility size from the screen; `refused` says why an edit was not made."""
-        self.undo_empty.setVisible(bool(info.get("can_undo")))
-        self.undo_empty.setText(f"Undo {info.get('undo_text', '')}".strip())
+        self.show_history(info)
         if not has_stage:
             self.pages.setCurrentIndex(0)
             return
@@ -382,12 +394,19 @@ class ProjectorPanel(QWidget):
                 gap = abs(c["distance"] - d)
                 self.hit.setText(f"The middle of the beam meets {c['name']} at {c['distance']:.2f} m"
                                  + ("." if gap < 0.01 else f" ({'nearer' if c['distance'] < d else 'farther'} than the target)."))
-        self.undo_btn.setEnabled(bool(info.get("can_undo")))
-        self.redo_btn.setEnabled(bool(info.get("can_redo")))
-        self.undo_btn.setToolTip(f"Undo {info['undo_text']} (⌘Z)" if info.get("undo_text") else "Undo the last projector edit (⌘Z)")
-        self.redo_btn.setToolTip(f"Redo {info['redo_text']} (⇧⌘Z)" if info.get("redo_text") else "Redo (⇧⌘Z)")
         for b in (self.look_btn, self.pick_btn, self.frame_btn):
             b.setEnabled(not p.problem())
+
+    def show_history(self, info):
+        """Undo / Redo from the shared placement and projector history, on every page."""
+        can = bool(info.get("can_undo"))
+        self.undo_empty.setVisible(can)
+        self.undo_empty.setText(f"Undo {info.get('undo_text', '')}".strip())
+        tips = history_tips(info)
+        self.undo_empty.setToolTip(tips[0])
+        for b, ok, tip in ((self.undo_btn, can, tips[0]), (self.redo_btn, info.get("can_redo"), tips[1])):
+            b.setEnabled(bool(ok))
+            b.setToolTip(tip)
 
     def set_looking(self, on):
         self.look_btn.setProperty("looking", bool(on))

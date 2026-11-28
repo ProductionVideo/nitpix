@@ -100,6 +100,8 @@ def btn(text, tip="", slot=None, **props) -> QPushButton:
     b = QPushButton(text)
     if tip:
         b.setToolTip(tip)
+        if not any(ch.isalpha() for ch in text):          # a glyph (‹ ▶ ×): screen readers get what it does
+            b.setAccessibleName(tip.split(" (")[0])
     for k, v in props.items():
         b.setProperty(k, v)
     if slot:

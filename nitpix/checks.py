@@ -62,6 +62,27 @@ WHY = {
     "spec.preset": "Shows which delivery spec these results were compared against.",
 }
 
+
+# Short names for checks, for summaries (the same names as the web UI's, nitpix/web/app.js CHECK_NAMES).
+NAMES = {
+    "integrity.zero_byte": "Zero-byte file", "integrity.readable": "Unreadable file",
+    "integrity.decode": "Decode errors", "integrity.stream_durations": "A/V duration mismatch",
+    "format.container": "Container", "format.codec": "Codec / profile", "format.resolution": "Resolution",
+    "format.fps": "Frame rate", "format.scan": "Scan type", "format.duration": "Duration",
+    "format.aspect": "Pixel aspect ratio", "format.orientation": "Orientation", "format.timecode": "Timecode",
+    "colour.tags": "Colour metadata", "colour.bit_depth": "Bit depth", "colour.chroma": "Chroma subsampling",
+    "colour.alpha": "Alpha channel", "colour.hdr": "HDR", "audio.presence": "Audio presence",
+    "audio.codec": "Audio codec", "audio.sample_rate": "Sample rate", "audio.channels": "Audio channels",
+    "audio.bit_depth": "Audio bit depth", "audio.loudness": "Loudness", "audio.true_peak": "True peak",
+    "content.black": "Black frames", "content.freeze": "Frozen frames", "content.flash": "Flash frames",
+    "content.silence": "Silence", "content.clipping": "Clipping", "content.channel_dropout": "Channel drop-out",
+    "seq.naming": "Sequence naming", "seq.range": "Frame range", "seq.missing": "Missing frames",
+    "seq.duplicate_numbers": "Duplicate frame numbers", "seq.padding": "Inconsistent padding",
+    "seq.repeated": "Repeated frames", "seq.dimensions": "Inconsistent dimensions",
+    "seq.unreadable": "Unreadable frames", "seq.size_outlier": "Suspicious frame size",
+    "seq.format": "Sequence format",
+}
+
 CHANNEL_NAMES = {
     "mono": ["C"], "stereo": ["L", "R"], "2.1": ["L", "R", "LFE"], "3.0": ["L", "R", "C"],
     "quad": ["L", "R", "Ls", "Rs"], "5.0": ["L", "R", "C", "Ls", "Rs"],

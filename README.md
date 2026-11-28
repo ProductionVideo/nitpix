@@ -8,10 +8,10 @@ Delivery QC for video, audio, stills and image sequences, reviewed frame by fram
 - **QC a delivery.** Scan files against a delivery spec (codec, raster, frame rate, colour tags, loudness, alpha and more) and detect black, freeze, flash, silence and clipping. Confirm or dismiss every finding on the exact frame, add notes and sign off.
 - **Play the source itself.** Embedded libmpv plays ProRes, DNxHR, NotchLC, HAP and EXR/DPX sequences directly: no proxies, no transcode. Optionally hand an asset to IINA.
 - **See it on the stage.** Import OBJ and FBX models, put the clip on their surfaces through their own UVs, and move objects into place.
-- **Preview one projector.** Place and aim a virtual projector; nearer surfaces block it.
+- **Preview one projector.** Place and aim one virtual projector on screen; nearer surfaces block it. A geometric preview: no output to real projectors, no brightness or colour calibration.
 - **Report.** Export CSV, JSON or PDF reports with every check, decision and note.
 
-Source media and model files are only ever **read**. Everything the app writes goes inside the project folder.
+Source media and model files are only ever **read**. A project's work (results, decisions, notes, reports, the Mapping setup) is written inside its project folder; app preferences and the recent-projects list are kept per user, outside projects.
 
 ---
 
@@ -23,9 +23,9 @@ Paste this into Terminal:
 curl -fsSL https://raw.githubusercontent.com/ProductionVideo/nitpix/main/install.sh | bash
 ```
 
-It downloads the latest release, puts nitpix in Applications and opens it. Installed this way, macOS does not block the first launch: the "unidentified developer" check only applies to files a browser downloaded, and the in-app updater installs the same way. Run the same line again to update.
+It downloads the latest release, puts nitpix in Applications and opens it. Run the same line again to update; the in-app updater installs the same way. A copy installed like this is not marked as a browser download, so macOS usually opens it without the "unidentified developer" prompt, though that can vary with your macOS version and security settings.
 
-Or download `nitpix-<version>.dmg` from the latest GitHub release and drag nitpix to Applications. That copy is flagged by the browser, so the first launch needs **System Settings ▸ Privacy & Security ▸ Open Anyway** (older macOS: right-click ▸ Open). The proper fix is an Apple Developer ID signature and notarisation, which nitpix does not have yet.
+Or download `nitpix-<version>.dmg` from the latest GitHub release and drag nitpix to Applications. nitpix is ad-hoc signed, not Developer ID signed or notarised, so macOS is likely to stop the first launch of a browser-downloaded copy: allow it in **System Settings ▸ Privacy & Security ▸ Open Anyway** (older macOS: right-click ▸ Open). Developer ID signing and notarisation are planned, not done yet.
 
 Either way the app is self-contained (ffmpeg, ffprobe, libmpv and Qt are inside) and built for Apple Silicon.
 
@@ -34,11 +34,11 @@ Either way the app is self-contained (ffmpeg, ffprobe, libmpv and Qt are inside)
 ![Review: a clip with measured problems and a detection awaiting a decision, its position marked on the timeline](docs/images/review.jpg)
 *Review: measured results and automated detections, each confirmed or dismissed on the frame, with audio and luma lanes under the picture.*
 
-![Mapping, Surfaces tab: one side screen selected, with move arrows in the view and its Position offset in the inspector](docs/images/positioning.jpg)
+![Mapping, Surfaces tab: one side screen selected, with move arrows in the view and its position offset in the inspector](docs/images/positioning.jpg)
 *Moving a surface: drag the arrows or the X / Y / Z numbers. Offsets are in metres from where the model file put it; 0 is as imported.*
 
 ![Mapping, Projectors tab: one projector casting the clip onto the cyc, with the screens in front casting shadows](docs/images/projectors.jpg)
-*One virtual projector: throw ratio, native raster and aim; surfaces in front of others cast shadows.*
+*One virtual projector: throw ratio, native raster and aim; surfaces in front of others cast shadows. A geometric preview on screen, not output to a real projector.*
 
 The screenshots come from the packaged app, on a generated project (`tools/make_showcase.py`): generated geometry and media, nothing from a real show.
 
@@ -70,7 +70,7 @@ tools/build_mac.sh            # -> dist/nitpix.app and dist/nitpix-<version>.dmg
 
 The app carries PySide6, libmpv with its codecs, ffmpeg and ffprobe, so the installer has no dependencies to resolve. Running from source, the app checks for ffmpeg, ffprobe and libmpv at start-up and offers to install the missing ones with Homebrew (also under Settings ▸ Tools).
 
-The bundle needs nothing installed on the target Mac. It is ad-hoc signed, which is enough to run on the machine that built it; before handing it to other machines it needs a Developer ID signature and notarisation, or recipients must right-click ▸ Open once. `dist/nitpix.app/Contents/MacOS/nitpix --selfcheck` reports what the bundle contains. Library sources for the build can be overridden with `NITPIX_LIBMPV` and `NITPIX_FFMPEG_BIN`.
+The bundle needs nothing installed on the target Mac. It is ad-hoc signed, which is enough to run on the machine that built it; on other machines macOS may stop its first launch until it is allowed in Privacy & Security (a Developer ID signature and notarisation would avoid that). `dist/nitpix.app/Contents/MacOS/nitpix --selfcheck` reports what the bundle contains. Library sources for the build can be overridden with `NITPIX_LIBMPV` and `NITPIX_FFMPEG_BIN`.
 
 ### Experimental builds
 
@@ -110,7 +110,7 @@ To use it:
 3. Find objects in the list, grouped by model file (two files with the same name show their folder too). Clicking a file's row selects its objects. **Filter objects** matches names and paths (Esc clears it), and **Select shown** selects everything the filter shows. ⌘/⇧-click selects several. Filtering never changes the selection or assignments; the panel says when part of the selection is hidden.
 4. The panel below the list says what is selected, how much of it already shows the clip, and which clip **Apply clip to N selected** will use. **Clear clip** returns the selected objects to neutral (they stay on the stage), and **Apply to all N with UVs** assigns every object that can show media.
 5. Pick which of the objects' own UV sets to use. For objects already showing the clip the change applies at once. If the chosen set runs outside the image, the panel says how much of the surface is, or would be, neutral; its tooltip has the exact ranges.
-6. **Move objects into place** with **Position** under the list: X, Y and Z are metres along the world axes (X right, Y up, Z towards the Front view) from where the model file put the object, so 0 is as imported. Type a value, drag a number sideways (⇧ fine, ⌘ coarse), use its arrows, or drag the coloured arrows on the selection in the view: a drag is a preview until you let go, Esc cancels, and each change is one Undo step. With several objects selected they all move by the same amount, keeping their layout; an axis where their offsets differ reads *mixed* (typing a value there lines them up). Objects without UVs move too. **Reset placement** puts the selection back as imported. Only the position changes: the file's rotation, scale, UVs and the model file itself are untouched.
+6. **Move objects into place** with **Position offset** under the list: X, Y and Z are metres along the world axes (X right, Y up, Z towards the Front view) from where the model file put the object, so 0 is as imported. Type a value, drag a number sideways (⇧ fine, ⌘ coarse), use its arrows, or drag the coloured arrows on the selection in the view: a drag is a preview until you let go, Esc cancels, and each change is one Undo step. With several objects selected they all move by the same amount, keeping their layout; an axis where their offsets differ reads *mixed*, and typing a value there gives them all that same offset (equal offsets, so objects imported in different places stay apart). Objects without UVs move too. **Reset placement** puts the selection back as imported. Only the position changes: the file's rotation, scale, UVs and the model file itself are untouched.
 7. Use the usual transport keys (Space, ← →, ⇧← ⇧→, Home, End) and the timeline. Drag to orbit, right-drag or ⇧-drag to pan, scroll to zoom: the hint under the view goes once you have used it. **F** (Frame all) fits the whole stage in view; **Reset view** also returns to the front.
 
 Rules and current limits:

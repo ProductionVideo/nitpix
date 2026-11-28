@@ -32,6 +32,7 @@ from dataclasses import dataclass, field
 
 import math
 
+import shiboken6
 from PySide6.QtCore import QEvent, QItemSelection, QItemSelectionModel, QModelIndex, QObject, Qt, QTimer, Signal
 from PySide6.QtWidgets import (QAbstractItemView, QButtonGroup, QComboBox, QFileDialog, QFrame, QHBoxLayout, QHeaderView,
                                QLabel, QLineEdit, QMenu, QScrollArea, QSplitter, QStackedWidget, QTabBar, QTreeWidget,
@@ -262,6 +263,9 @@ class MappingScreen(QWidget):
         self.tool.feedback.connect(lambda t, k: self._banner(t, k))
         self.tool.mode_changed.connect(self._on_tool_mode)
         self.editor.changed.connect(self._projector_changed)
+        st = self.editor.stack                     # one history for placements and the projector: both panels' Undo follow it
+        for sig in (st.indexChanged, st.canUndoChanged, st.canRedoChanged, st.undoTextChanged, st.redoTextChanged):
+            sig.connect(lambda *_: self._show_history())
         self._pending_place = {}                   # saved placements for sources still being restored
         self.editor.committed.connect(self._on_committed)
         self._centre_timer = QTimer(self, singleShot=True, interval=60)
@@ -284,7 +288,7 @@ class MappingScreen(QWidget):
         self.hint_lab.setToolTip(CAMERA_HINT)
         info.addWidget(self.hint_lab, 1)
         info.addStretch(0)                                    # the hint goes after the first orbit: the space, not Reset view
-        self.reset_view_btn = btn("Reset view", "Front perspective view, whole stage", lambda: self.frame_all(reset=True))
+        self.reset_view_btn = btn("Reset view", "Camera only: back to the front perspective view of the whole stage. Nothing on the stage moves (Reset placement moves objects back)", lambda: self.frame_all(reset=True))
         info.addWidget(self.reset_view_btn)
         ll.addLayout(info)
         tr = QHBoxLayout()
@@ -1435,17 +1439,23 @@ class MappingScreen(QWidget):
                 bits.append(f"{hidden} hidden by the filter")
             n_no = len(keys) - len(eligible)
             if n_no:
-                bits.append("no UVs: stays neutral" if len(keys) == 1 else f"{n_no} without UVs")
+                bits.append("no UVs: can't show a UV-mapped clip" if len(keys) == 1 else f"{n_no} without UVs")
             if eligible and not choices:
                 bits.append("no UV set they all share")
             self.sel_lab.setText(" · ".join(bits))
             self._selection_warning(eligible)
         else:
-            self.sel_lab.setText("Nothing selected" if a else "")
+            self.sel_lab.setText("Nothing selected: click objects in the list or the view" if a else "")
         self.clip_lab.setText(f"Clip: {clip}" if clip else "Choose a clip above")
         self.clip_lab.setToolTip(clip or "")
         self.apply_btn.setText(f"Apply clip to {apply_n} selected" if apply_n else "Apply clip")
         self.apply_btn.setEnabled(bool(apply_n))
+        self.apply_btn.setToolTip(
+            f"Show the clip on the {apply_n} selected object{'s' if apply_n != 1 else ''} with UVs, in the UV set chosen." if apply_n else
+            "Select objects with UVs first." if not keys else
+            "No selected object has UVs, so none can show a UV-mapped clip. They can still be moved (Position offset), "
+            "and a projector lights them." if not a or not any(a.eligible(k) for k in keys) else
+            "The selected objects share no UV set: select fewer, or ones with a UV set in common.")
         if bool(self.apply_btn.property("primary")) != bool(apply_n):
             self.apply_btn.setProperty("primary", bool(apply_n))     # the strong style only when it can act
             repolish(self.apply_btn)
@@ -1686,10 +1696,18 @@ class MappingScreen(QWidget):
 
     def _show_position(self):
         keys = self.placer.keys()
+        self.place_panel.show_state(len(keys), [self.stage.offset(k) for k in keys], self.history())
+
+    def history(self) -> dict:
         st = self.editor.stack
-        self.place_panel.show_state(len(keys), [self.stage.offset(k) for k in keys],
-                                    {"can_undo": st.canUndo(), "can_redo": st.canRedo(),
-                                     "undo_text": st.undoText(), "redo_text": st.redoText()})
+        return {"can_undo": st.canUndo(), "can_redo": st.canRedo(), "undo_text": st.undoText(), "redo_text": st.redoText()}
+
+    def _show_history(self):
+        """The shared history moved (an edit, undo, redo, or a new project's empty history): both panels' Undo / Redo."""
+        if hasattr(self, "place_panel") and shiboken6.isValid(self.editor.stack):   # not while the window is torn down
+            info = self.history()
+            self.place_panel.show_history(info)
+            self.proj_panel.show_history(info)
 
     def _banner(self, text, kind, exit=False):
         if not text:
@@ -1780,9 +1798,7 @@ class MappingScreen(QWidget):
     def _projector_changed(self):
         shown = self.editor.shown
         self.view.set_projector(shown, self.clip_aspect)
-        st = self.editor.stack
-        info = {"can_undo": st.canUndo(), "can_redo": st.canRedo(), "undo_text": st.undoText(), "redo_text": st.redoText(),
-                "refused": self._refused, "centre": self._centre if self.editor.preview is None else None}
+        info = {**self.history(), "refused": self._refused, "centre": self._centre if self.editor.preview is None else None}
         if shown is not None:
             pp = self.view.projection
             info["vis"] = visibility_size(shown.aspect, (pp.limit if pp is not None and pp.limit else 16384))
