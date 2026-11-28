@@ -321,6 +321,30 @@ class Projected(unittest.TestCase):
         img = self.camera(v, (0, 2, 0), 40, 8, 9)
         self.assertEqual(v.context().functions().glGetError(), 0)
 
+    def test_a_moved_surface_moves_its_shadow_and_its_picking(self):
+        """Placement (nitpix/stage.py): moving the occluder out of the beam lights the wall it shadowed and
+        picking finds it where it is now; moving it back brings the shadow back (no stale visibility)."""
+        from nitpix.stage import Stage
+        st = Stage()
+        st.add(self.stage)
+        occ = next(o.key for o in st.objects if o.key.endswith(":Occluder"))
+        v = self.make(st, self.magenta, aspect=16 / 9)
+        shadow, ahead = (1.25, 1.375, 0.0), ((1.0, 1.5, 10.0), (0.0, 0.0, -1.0))
+        img = self.camera(v, (1.2, 1.4, 0.5), 60, 5, 7)
+        self.assertTrue(neutral(self.pixel(v, img, shadow)))
+        self.assertEqual(v.query_ray(*ahead)[1], occ)
+        v.update_placement(st.place({occ: (0.0, 10.0, 0.0)}))                    # up, out of the beam
+        img = self.camera(v, (1.2, 1.4, 0.5), 60, 5, 7)
+        self.assertTrue(like(self.pixel(v, img, shadow), MAGENTA))              # the wall behind it is lit now
+        self.assertEqual(v.query_ray(*ahead)[1], "m1:Wall")                     # picking goes through where it was
+        hit = v.query_ray((1.0, 11.5, 10.0), (0.0, 0.0, -1.0))                  # 10 m up: the occluder, where it went
+        self.assertEqual(hit[1], occ)
+        self.assertAlmostEqual(hit[0][2], 2.0, 2)
+        v.update_placement(st.place({occ: (0.0, 0.0, 0.0)}))                     # back as imported
+        img = self.camera(v, (1.2, 1.4, 0.5), 60, 5, 7)
+        self.assertTrue(neutral(self.pixel(v, img, shadow)))
+        self.assertEqual(v.query_ray(*ahead)[1], occ)
+
     def test_picking_finds_the_nearest_surface_in_any_view(self):
         """GPU ray queries: the nearest of overlapping surfaces, a miss, transformed geometry, and
         the point under the cursor in perspective and orthographic views at this display's scale."""

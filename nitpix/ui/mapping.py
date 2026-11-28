@@ -49,6 +49,7 @@ from .playhead import Playhead
 from .projection import visibility_size
 from .projedit import ProjectorEditor, ViewportTool
 from .mapsetup import SetupSaver
+from .placement import PlacementPanel, Placer
 from .projectors import ProjectorPanel
 from .review import PosCtx, btn
 from .timeline import Timeline
@@ -118,6 +119,7 @@ class _Batch:
     skipped: list = field(default_factory=list)    # (name, why): not read at all
     notes: list = field(default_factory=list)      # more to say (a relinked file that differs)
     unmatched: int = 0                             # saved assignments whose objects no longer exist
+    unplaced: int = 0                              # saved placements whose objects no longer exist
     cancelled: bool = False
 
 
@@ -260,6 +262,7 @@ class MappingScreen(QWidget):
         self.tool.feedback.connect(lambda t, k: self._banner(t, k))
         self.tool.mode_changed.connect(self._on_tool_mode)
         self.editor.changed.connect(self._projector_changed)
+        self._pending_place = {}                   # saved placements for sources still being restored
         self.editor.committed.connect(self._on_committed)
         self._centre_timer = QTimer(self, singleShot=True, interval=60)
         self._centre_timer.timeout.connect(self._measure_centre)
@@ -421,6 +424,21 @@ class MappingScreen(QWidget):
         il.addLayout(acts)
         self.all_btn = btn("Apply to all with UVs", "Every object with UVs, in every model file, shows the clip", self.apply_all, ghost=True)
         il.addWidget(self.all_btn)
+        self.place_panel = PlacementPanel()              # move the selected objects (nitpix/ui/placement.py)
+        il.addWidget(self.place_panel)
+        self.placer = Placer(self)
+        self.tool.placement = self.placer
+        pp = self.place_panel
+        pp.typed.connect(self.placer.typed)
+        pp.stepped.connect(self.placer.step)
+        pp.drag_started.connect(lambda: (self.tool.cancel(), self.placer.begin()))
+        pp.dragged.connect(self.placer.drag)
+        pp.drag_finished.connect(lambda ok: (self.placer.finish(ok), self.view.setFocus()))
+        pp.reset_requested.connect(self.placer.reset)
+        pp.undo_requested.connect(self.undo)
+        pp.redo_requested.connect(self.redo)
+        pp.done_editing.connect(lambda: self.view.setFocus())
+        self.placer.placed.connect(self._on_placed)
         self.remove_btn = btn("Remove from stage", "", self.remove_selected_source, ghost=True)
         self.remove_btn.hide()
         il.addWidget(self.remove_btn)
@@ -585,6 +603,7 @@ class MappingScreen(QWidget):
         self.stage.next_id = doc["next_id"]
         self.resources = dict(doc["resources"])
         self._pending_assign = dict(doc["assignments"])
+        self._pending_place = dict(doc["placements"])
         self._saved_clip = doc["clip"]
         cam = doc["camera"]
         if cam:
@@ -611,6 +630,7 @@ class MappingScreen(QWidget):
         """After the last saved model was read (or the restore was cancelled): report, then save again normally."""
         self.saver.suspended = False
         self._pending_assign = {}
+        self._pending_place = {}
         if self._saved_camera:
             self._apply_camera(self._saved_camera)
         self._centre_timer.start()                    # where the restored projector's beam lands
@@ -627,6 +647,8 @@ class MappingScreen(QWidget):
             lines.append("Right-click a file marked missing to relink it or take it off the stage. Its saved settings are kept until then.")
         if b.unmatched:
             lines.append(f"{b.unmatched} saved assignment{'s' if b.unmatched != 1 else ''} no longer match an object and were not applied.")
+        if b.unplaced:
+            lines.append(f"{b.unplaced} saved placement{'s' if b.unplaced != 1 else ''} no longer match an object and were not applied.")
         if lines:
             self.result_lab.setText("\n".join(lines))
             self.result_lab.setToolTip("")
@@ -662,11 +684,14 @@ class MappingScreen(QWidget):
         assign = {k: v for k, v in (self.assign.uv if self.assign else {}).items() if k.partition(":")[0] in kept}
         for m in self.missing.values():
             assign.update(m["assign"])
+        place = {k: list(d) for k, d in self.stage.offsets.items() if k.partition(":")[0] in kept}   # committed only
+        for m in self.missing.values():
+            place.update({k: list(d) for k, d in m.get("place", {}).items()})
         v = self.view
         return {"version": mapsave.VERSION,
                 "resources": {rid: r for rid, r in self.resources.items() if rid in {s["resource"] for s in srcs}},
                 "sources": srcs, "next_id": max([self.stage.next_id] + [int(k[1:]) + 1 for k in kept]),
-                "assignments": assign, "clip": self.asset["id"] if self.asset else self._saved_clip,
+                "assignments": assign, "placements": place, "clip": self.asset["id"] if self.asset else self._saved_clip,
                 "tab": mapsave.TABS[self.tabs.currentIndex()],
                 "camera": {"yaw": v.yaw, "pitch": v.pitch, "dist": v.dist,
                            "target": [v.cam_target.x(), v.cam_target.y(), v.cam_target.z()], "view": v.view_kind},
@@ -904,9 +929,11 @@ class MappingScreen(QWidget):
                 self._forget_missing_row(it["sid"])
                 held = self.missing.pop(it["sid"], None)          # tried again after a cancelled restore
                 saved = held["assign"] if held else {k: v for k, v in self._pending_assign.items() if k.startswith(it["sid"] + ":")}
+                placed = held.get("place", {}) if held else {k: v for k, v in self._pending_place.items() if k.startswith(it["sid"] + ":")}
                 src = self._add_scene(scene, it["rid"], sid=it["sid"])
                 b.added.append(src)
                 b.unmatched += self._reapply(src, saved)
+                b.unplaced += self._replace_saved(src, placed)
         else:                                         # relink
             sid = it["sid"]
             m = self.missing[sid]
@@ -918,7 +945,11 @@ class MappingScreen(QWidget):
             b.added.append(src)
             if same:
                 b.unmatched += self._reapply(src, m["assign"])
-            elif m["assign"]:
+                b.unplaced += self._replace_saved(src, m.get("place", {}))
+            elif m.get("place"):
+                b.notes.append(f"{name} is not the model that was saved (different contents), so its "
+                               f"{len(m['place'])} saved placement{'s' if len(m['place']) != 1 else ''} were not applied.")
+            if not same and m["assign"]:
                 b.notes.append(f"{name} is not the model that was saved (different contents), so its "
                                f"{len(m['assign'])} saved assignment{'s' if len(m['assign']) != 1 else ''} were not applied.")
         if b.queue:
@@ -1094,6 +1125,13 @@ class MappingScreen(QWidget):
             scene.source["origin"] = resource["origin"]
         return resource["id"]
 
+    def _replace_saved(self, src, saved) -> int:
+        """Saved placements onto a restored source's objects (not an edit: no undo step); how many no longer match one."""
+        ok = {k: tuple(d) for k, d in saved.items() if k.startswith(src.id + ":") and self.stage.imported(k) is not None}
+        if ok:
+            self.view.update_placement(self.stage.place(ok))
+        return len(saved) - len(ok)
+
     def _reapply(self, src, saved) -> int:
         """Saved assignments onto a restored source's objects; how many no longer match one."""
         lost = 0
@@ -1201,8 +1239,11 @@ class MappingScreen(QWidget):
         """A saved model that did not come back; its saved assignments are held, not dropped."""
         prior = self.missing.get(sid, {}).get("assign")
         assign = prior if prior is not None else {k: v for k, v in self._pending_assign.items() if k.startswith(sid + ":")}
+        held = self.missing.get(sid, {}).get("place")
+        place = held if held is not None else {k: v for k, v in self._pending_place.items() if k.startswith(sid + ":")}
         self._forget_missing_row(sid)
-        self.missing[sid] = {"resource": rid, "why": why, "assign": assign, "origin": origin or self.resources.get(rid, {}).get("origin", "")}
+        self.missing[sid] = {"resource": rid, "why": why, "assign": assign, "place": place,
+                             "origin": origin or self.resources.get(rid, {}).get("origin", "")}
         self._add_missing_row(sid)
 
     def _forget_missing_row(self, sid):
@@ -1352,8 +1393,12 @@ class MappingScreen(QWidget):
         self.tree.selectionModel().select(sel, QItemSelectionModel.SelectionFlag.ClearAndSelect)
 
     def _on_selection(self):
+        if self.tool.mode == "drag":
+            self.tool.cancel()                         # a move belongs to the objects it started with
         self._refresh_controls()
         self._push()
+        self._show_position()
+        self._tool_state()
 
     def _push(self):
         self.view.set_assignments(self.assign.uv if self.assign else {}, self.selected_keys())
@@ -1626,7 +1671,24 @@ class MappingScreen(QWidget):
         self._tool_state()
 
     def _tool_state(self):
-        self.tool.set_enabled(self.tabs.currentIndex() == 1 and self.editor.state is not None and not self.view.looking_through)
+        tab = self.tabs.currentIndex()
+        on = (self.editor.state is not None) if tab == 1 else bool(self.placer.keys())
+        self.tool.set_enabled(on and not self.view.looking_through)
+        self.tool.refresh()
+
+    def _on_placed(self, _keys):
+        """Objects moved (or a move was undone or cancelled): the fields, the arrows, where the beam lands."""
+        self._show_position()
+        self.tool.refresh()
+        if self.editor.state is not None:
+            self._centre_timer.start()
+
+    def _show_position(self):
+        keys = self.placer.keys()
+        st = self.editor.stack
+        self.place_panel.show_state(len(keys), [self.stage.offset(k) for k in keys],
+                                    {"can_undo": st.canUndo(), "can_redo": st.canRedo(),
+                                     "undo_text": st.undoText(), "redo_text": st.redoText()})
 
     def _banner(self, text, kind, exit=False):
         if not text:
@@ -1725,6 +1787,8 @@ class MappingScreen(QWidget):
             info["vis"] = visibility_size(shown.aspect, (pp.limit if pp is not None and pp.limit else 16384))
         page = self.proj_panel.pages.currentIndex()
         self.proj_panel.show_state(bool(self.stage), shown, info)
+        if hasattr(self, "place_panel"):
+            self._show_position()
         if self.proj_panel.pages.currentIndex() != page:      # e.g. removed: the next action at the top, not scrolled away
             self.proj_scroll.verticalScrollBar().setValue(0)
         self._tool_state()
@@ -1740,7 +1804,7 @@ class MappingScreen(QWidget):
         cmd = bool(ev.modifiers() & Qt.KeyboardModifier.ControlModifier)     # ⌘ on a Mac
         if k == Qt.Key.Key_Escape:
             return self.exit_modes()
-        if cmd and k == Qt.Key.Key_Z and self.tabs.currentIndex() == 1:     # projector edits only, in their tab
+        if cmd and k == Qt.Key.Key_Z:                       # projector and placement edits: one history, either tab
             (self.redo if shift else self.undo)()
             return True
         if cmd:

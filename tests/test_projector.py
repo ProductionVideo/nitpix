@@ -204,7 +204,7 @@ class Saved(unittest.TestCase):
                 with self.assertRaises(mapsave.SetupError):
                     mapsave.validate(bad)
         with self.assertRaises(mapsave.SetupError):
-            mapsave.validate({**good, "version": 4})                       # a newer nitpix's: set aside, not misread
+            mapsave.validate({**good, "version": mapsave.VERSION + 1})     # a newer nitpix's: set aside, not misread
         with self.assertRaises(mapsave.SetupError):
             mapsave.validate({**good, "camera": {**V1["camera"], "view": "iso"}})
 

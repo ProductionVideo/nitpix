@@ -12,8 +12,12 @@ geometries, bounds).
 - Adding or removing a source composes only that source's objects; the geometry arrays are shared
   with the imported scene, never copied.
 
-Session only: nothing here is saved. The ids and each source's recorded path and checksum are
-what a later save/reopen needs.
+- Placement: an object can be moved along the world axes by an offset from where its file put it
+  (metres; zero is "as imported"). Only the translation of its world matrix changes: rotation, scale,
+  hierarchy, UVs and the shared geometry stay exactly as imported. `offsets` holds the committed
+  offsets (what is saved); `preview` holds a drag's offsets, shown instead and never saved.
+
+The ids and each source's recorded path and checksum are what the saved setup needs (nitpix/mapsave.py).
 """
 from __future__ import annotations
 
@@ -22,6 +26,9 @@ import os
 from dataclasses import dataclass
 
 from .scene import NormalizedScene, SceneObject
+
+ZERO = (0.0, 0.0, 0.0)
+MAX_OFFSET = 10000.0                  # metres either way, as the projector's position
 
 SEP = ":"
 
@@ -63,6 +70,12 @@ class Stage:
         self.objects: tuple = ()
         self.geometries: dict = {}
         self._by_key: dict = {}
+        self._imported: dict = {}         # stage key -> the object as imported (its file's own placement)
+        self._index: dict = {}            # stage key -> position in `objects`
+        self.offsets: dict = {}           # stage key -> (dx, dy, dz): committed placements (non-zero only)
+        self.preview: dict = {}           # stage key -> (dx, dy, dz): a drag under way, shown, never saved
+        self._boxes: dict = {}            # stage key -> imported world-space box, made when first needed
+        self._bounds = None               # with placements: cached, cleared when one changes
         self.next_id = next_id
 
     def __bool__(self):
@@ -74,11 +87,87 @@ class Stage:
 
     @property
     def bounds(self) -> tuple:
-        """Around every object of every source, in the shared scene space."""
+        """Around every object of every source, where it is now (placements included)."""
         if not self.sources:
             return ((0.0, 0.0, 0.0), (0.0, 0.0, 0.0))
-        bs = [s.scene.bounds for s in self.sources]
-        return (tuple(min(b[0][a] for b in bs) for a in range(3)), tuple(max(b[1][a] for b in bs) for a in range(3)))
+        if self._bounds is None:
+            moved = {split_key(k)[0] for k in (*self.offsets, *self.preview)}
+            bs = []
+            for s in self.sources:
+                if s.id not in moved:
+                    bs.append(s.scene.bounds)             # as imported: the file's own box
+                    continue
+                for o in s.objects:
+                    lo, hi = self.box(o.key)
+                    if lo is not None:
+                        bs.append((lo, hi))
+            bs = bs or [((0.0, 0.0, 0.0), (0.0, 0.0, 0.0))]
+            self._bounds = (tuple(min(b[0][a] for b in bs) for a in range(3)), tuple(max(b[1][a] for b in bs) for a in range(3)))
+        return self._bounds
+
+    # ---- placement ----------------------------------------------------------------------
+    def imported(self, key: str) -> SceneObject | None:
+        """The object as its file placed it."""
+        return self._imported.get(key)
+
+    def offset(self, key: str) -> tuple:
+        """Where it is shown, from where it was imported: a drag's preview, else the committed offset."""
+        return self.preview.get(key) or self.offsets.get(key) or ZERO
+
+    def box(self, key: str) -> tuple:
+        """(min xyz, max xyz) of an object where it is now, or (None, None) without geometry."""
+        b = self._boxes.get(key)
+        if b is None:
+            o = self._imported.get(key)
+            b = _box(o, self.geometries) if o is not None else (None, None)
+            self._boxes[key] = b
+        if b[0] is None:
+            return b
+        d = self.offset(key)
+        return tuple(b[0][a] + d[a] for a in range(3)), tuple(b[1][a] + d[a] for a in range(3))
+
+    def place(self, offsets: dict) -> list:
+        """Commit offsets {key: (dx, dy, dz)} (zero: back as imported). Keys not on the stage are ignored.
+        Returns the keys whose placement changed."""
+        changed = []
+        for k, d in offsets.items():
+            if k not in self._imported:
+                continue
+            d = check_offset(d)
+            if d == ZERO:
+                if self.offsets.pop(k, None) is not None:
+                    changed.append(k)
+            elif self.offsets.get(k) != d:
+                self.offsets[k] = d
+                changed.append(k)
+        dropped = [k for k in self.preview if k in offsets]       # a preview the commit replaces: shown again too
+        self.preview = {k: v for k, v in self.preview.items() if k not in offsets}
+        return self._moved(sorted(set(changed) | set(dropped)))
+
+    def show_preview(self, offsets: dict) -> list:
+        """Show these offsets instead of the committed ones until end_preview(); nothing is committed."""
+        keys = set(self.preview) | set(offsets)
+        self.preview = {k: check_offset(d) for k, d in offsets.items() if k in self._imported}
+        return self._moved(sorted(keys))
+
+    def end_preview(self) -> list:
+        keys = list(self.preview)
+        self.preview = {}
+        return self._moved(keys)
+
+    def _moved(self, keys) -> list:
+        """The objects at these keys again, from their imported selves and offsets: only the world
+        matrix's translation changes; everything else, the geometry included, is the same object's."""
+        keys = [k for k in keys if k in self._imported]
+        if keys:
+            objs = list(self.objects)
+            for k in keys:
+                o = _translated(self._imported[k], self.offset(k))
+                objs[self._index[k]] = o
+                self._by_key[k] = o
+            self.objects = tuple(objs)
+            self._bounds = None
+        return keys
 
     @property
     def warnings(self) -> tuple:
@@ -120,7 +209,10 @@ class Stage:
                      for o in scene.objects)
         src = Source(sid, scene, objs)
         self.sources.append(src)
+        self._index.update((o.key, len(self.objects) + i) for i, o in enumerate(objs))
+        self._imported.update((o.key, o) for o in objs)
         self.objects = self.objects + objs
+        self._bounds = None
         self.geometries.update((stage_key(sid, gid), g) for gid, g in scene.geometries.items())
         self._by_key.update((o.key, o) for o in objs)
         return src
@@ -137,8 +229,37 @@ class Stage:
             self.geometries.pop(stage_key(sid, gid), None)
         for o in src.objects:
             self._by_key.pop(o.key, None)
+            self._imported.pop(o.key, None)
+            self._boxes.pop(o.key, None)
+            self.offsets.pop(o.key, None)
+            self.preview.pop(o.key, None)
+        self._index = {o.key: i for i, o in enumerate(self.objects)}
+        self._bounds = None
         return src
 
 
 def _parts(path: str) -> list[str]:
     return [p for p in os.path.normpath(path).split(os.sep) if p]
+
+
+def check_offset(d) -> tuple:
+    """Three finite numbers within MAX_OFFSET metres, as floats; ValueError otherwise."""
+    d = tuple(float(c) for c in d)
+    if len(d) != 3 or not all(c == c and abs(c) <= MAX_OFFSET for c in d):
+        raise ValueError(f"a placement is three numbers within {MAX_OFFSET:g} m")
+    return tuple(0.0 if c == 0 else c for c in d)           # no -0.0
+
+
+def _translated(o: SceneObject, d: tuple) -> SceneObject:
+    if d == ZERO:
+        return o
+    w = list(o.world)
+    w[12], w[13], w[14] = w[12] + d[0], w[13] + d[1], w[14] + d[2]   # column-major: the translation column
+    return dataclasses.replace(o, world=tuple(w))
+
+
+def _box(o: SceneObject, geometries: dict) -> tuple:
+    """An imported object's world-space box: its geometry's corners through its world matrix."""
+    from .scene import _bounds
+    lo, hi = _bounds([o], geometries)
+    return (None, None) if lo == hi == (0.0, 0.0, 0.0) and not any(geometries[g].positions for g in o.geometries) else (lo, hi)

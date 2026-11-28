@@ -10,6 +10,8 @@ cancelling it restores the committed projector, and nothing transient is ever sa
 starts a new history (another project, a restored setup); nothing from the old one can be replayed.
 
 ViewportTool is the view's tool (nitpix/ui/mapview.py): it sees presses, moves and releases first.
+In the Surfaces tab the same move arrows sit on the selected objects and move them (a placement
+delegate from the Mapping screen previews, commits and cancels); there is no pick mode there.
 
 - Move arrows (shown on the projector in the Projectors tab, not while looking through): hovering
   one highlights it; pressing on it starts a drag along that world axis, shown as a preview with
@@ -124,7 +126,8 @@ class ViewportTool(QObject):
         self.keep_aim = False
         self.enabled = False           # the Projectors tab, with a projector, not looking through
         self._press = None             # (position, button) of a press in pick mode
-        self._drag = None              # (axis, start point, start projector, axis on screen, metres per unit)
+        self._drag = None              # (axis, start point, start projector or origin, axis on screen, metres per unit)
+        self.placement = None          # Surfaces: origin(), preview(delta), commit(axis), cancel() for the selection
         self._hover_pos = None
         self.hover = None              # the last pick query: dict
         self._timer = QTimer(self, singleShot=True)
@@ -152,7 +155,10 @@ class ViewportTool(QObject):
         was = self.mode
         if self._drag is not None:
             self._drag = None
-            self.editor.cancel_preview()
+            if self._placing():
+                self.placement.cancel()
+            else:
+                self.editor.cancel_preview()
         self._press = None
         self._timer.stop()
         self.hover = None
@@ -166,14 +172,25 @@ class ViewportTool(QObject):
         self._gizmo()
         return was != "idle"
 
+    def refresh(self):
+        """The arrows again after the selection or its placement changed."""
+        self._gizmo()
+
     def _set_mode(self, m):
         if m != self.mode:
             self.mode = m
             self.mode_changed.emit(m)
 
+    def _placing(self) -> bool:
+        return self.view.mode != "projectors" and self.placement is not None
+
     def _gizmo(self):
         v = self.view
-        show = self.enabled and self.mode != "pick" and self.editor.state is not None and not v.looking_through
+        target = (self.placement.origin() is not None) if self._placing() else self.editor.state is not None
+        if self._placing() and self._drag is None and v.gizmo_origin != self.placement.origin():
+            v.gizmo_origin = self.placement.origin()          # the selection changed or moved
+            v.update()
+        show = self.enabled and self.mode != "pick" and target and not v.looking_through
         if show != v.gizmo:
             v.gizmo = show
             if not show:
@@ -307,11 +324,12 @@ class ViewportTool(QObject):
 
     def _begin_drag(self, axis, pos):
         from .helpers import AXES
-        p = self.editor.state
+        p = self.placement.origin() if self._placing() else self.editor.state
+        at = p if self._placing() else p.position
         a = AXES[axis]
-        unit = max(1e-6, self.view.world_per_px(p.position) * 100)          # 1 unit: 100 px worth of metres there
-        s0 = self.view.to_screen(p.position)
-        s1 = self.view.to_screen(tuple(p.position[i] + a[i] * unit for i in range(3)))
+        unit = max(1e-6, self.view.world_per_px(at) * 100)                  # 1 unit: 100 px worth of metres there
+        s0 = self.view.to_screen(at)
+        s1 = self.view.to_screen(tuple(at[i] + a[i] * unit for i in range(3)))
         if s0 is None or s1 is None:
             return
         self._drag = (axis, pos, p, s1 - s0, unit)
@@ -326,6 +344,11 @@ class ViewportTool(QObject):
         L2 = screen_axis.x() ** 2 + screen_axis.y() ** 2
         t = (d.x() * screen_axis.x() + d.y() * screen_axis.y()) / L2 * unit if L2 > 0 else 0.0
         a = AXES[axis]
+        if self._placing():
+            self.view.gizmo_origin = tuple(p[i] + a[i] * t for i in range(3))   # the arrows go with the objects
+            self.placement.preview(tuple(a[i] * t for i in range(3)))
+            self.feedback.emit(f"Moving {axis.upper()}: {t:+.2f} m · release to place, Esc cancels", "info")
+            return
         new = p.moved(tuple(a[i] * t for i in range(3)), keep_aim=self.keep_aim)
         self.editor.show_preview(new)
         i = "xyz".index(axis)
@@ -335,9 +358,13 @@ class ViewportTool(QObject):
 
     def _end_drag(self):
         axis, _start, p, _sa, _u = self._drag
-        new = self.editor.preview
         self._drag = None
         self._set_mode("idle")
+        if self._placing():
+            self.feedback.emit(self.placement.commit(axis), "")
+            self._gizmo()
+            return
+        new = self.editor.preview
         if new is None or new == p:
             self.editor.cancel_preview()
             self.feedback.emit("", "")

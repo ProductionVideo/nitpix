@@ -222,6 +222,7 @@ class MappingView(MpvWidget):
         self.grid = False                # framing grid in the projected image
         self.tool = None                 # nitpix/ui/projedit.py ViewportTool, or None
         self.gizmo = False               # draw the move arrows at the projector
+        self.gizmo_origin = None         # in Surfaces: where the selection's move arrows are (world point)
         self.gizmo_active = None         # the arrow hovered or dragged ("x", "y", "z")
         self.hit_marker = None           # world point under the cursor while picking
         self.vis_problem = ""            # why the projector cannot be shown (visibility texture)
@@ -275,6 +276,21 @@ class MappingView(MpvWidget):
             self.frame_all(reset=True)
         else:
             self.update()
+
+    def update_placement(self, keys):
+        """Objects of the same scene moved (nitpix/stage.py placement): their world matrices again, and
+        the projector's visibility at the next paint. No buffers are rebuilt and nothing is reloaded."""
+        if self.scene is None or not keys:
+            return
+        for k in keys:
+            o = self.scene.object(k)
+            if o is None:
+                continue
+            w = o.world
+            q = QMatrix4x4(*[w[c * 4 + r] for r in range(4) for c in range(4)])
+            self._world[k] = (q, q.determinant() < 0, o)
+        self._geo_version += 1                # occlusion depends on where the surfaces are
+        self.update()
 
     def set_assignments(self, assigned: dict, selected=()):
         self.assigned = dict(assigned)
@@ -668,10 +684,23 @@ class MappingView(MpvWidget):
         if t0 is not None:
             self.stats.append((t0, time.perf_counter() - t0, drew, self.cam_version))
 
+    def _gizmo_at(self):
+        """Where the move arrows are: the projector's body, or in Surfaces the selection's centre."""
+        if self.mode == "projectors":
+            return self.projector.position if self.projector is not None else None
+        return self.gizmo_origin
+
     def helper_items(self):
         """What the helpers draw now: (shape, model matrix, colour), sized for the screen."""
         out, p = [], self.projector
-        if self.mode != "projectors" or p is None:
+        if self.mode != "projectors":
+            pos = self.gizmo_origin
+            if self.gizmo and pos is not None:
+                s = self.world_per_px(pos)
+                for axis in AXES:
+                    out.append(("arrow", at(pos, ARROW_PX * s, axis_frame(axis)), ACTIVE if axis == self.gizmo_active else COLOURS[axis]))
+            return out
+        if p is None:
             return out
         pos = p.position
         s = self.world_per_px(pos)
@@ -692,13 +721,13 @@ class MappingView(MpvWidget):
 
     def arrow_on_screen(self, axis):
         """(start, end) of a move arrow in logical pixels, or None (behind the camera)."""
-        p = self.projector
-        if p is None:
+        pos = self._gizmo_at()
+        if pos is None:
             return None
-        s = self.world_per_px(p.position) * ARROW_PX
+        s = self.world_per_px(pos) * ARROW_PX
         a = AXES[axis]
-        start = tuple(p.position[i] + a[i] * s * ARROW_START for i in range(3))
-        end = tuple(p.position[i] + a[i] * s for i in range(3))
+        start = tuple(pos[i] + a[i] * s * ARROW_START for i in range(3))
+        end = tuple(pos[i] + a[i] * s for i in range(3))
         a2, b2 = self.to_screen(start), self.to_screen(end)
         return None if a2 is None or b2 is None else (a2, b2)
 

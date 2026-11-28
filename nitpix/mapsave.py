@@ -2,7 +2,7 @@
 KEY), plain values only. No Qt, no GL, no importer objects: everything else (geometry, GPU
 buffers, the visibility texture) is rebuilt from the managed model files when the project reopens.
 
-Version 3 (versions 1 and 2, from candidate builds before it, are read and migrated; see below):
+Version 4 (versions 1 to 3 are read and migrated; see below):
   resources    {id: {path, name, sha256, size, origin, sidecars, missing}}  model files kept in the
                project (nitpix/models.py); `path` is relative to the project, `origin` where it came from
   sources      [{id, resource, origin}]  the stage's files in order; id is the stage's own ("m3"), so the
@@ -10,6 +10,8 @@ Version 3 (versions 1 and 2, from candidate builds before it, are read and migra
                (optional) is where this placement's file came from, as several can share one kept copy
   next_id      the next source number, so a removed file's id is never reused
   assignments  {stage key: UV set}
+  placements   {stage key: [dx, dy, dz]}  objects moved from where their file put them: world-axis offsets
+               in metres (nitpix/stage.py); objects not listed are as imported
   clip         the mapped clip's asset id in this project, or None
   tab          "surfaces" or "projectors"
   camera       {yaw, pitch, dist, target: [x, y, z], view}  view: "perspective", "front", "side" or "top"
@@ -27,16 +29,20 @@ image's top was fixed there (-Z down, +Z up); now roll counts from the level ref
 continuous up to the exact vertical (nitpix/projector.py). Versions 1 and 2 get the roll that
 draws the picture they had (legacy_roll); every other projector is unchanged.
 
+Version 4 added placements. Earlier documents have none (every object as imported); an older nitpix
+sets a version 4 document aside unchanged rather than save over the placements it cannot read.
+
 `validate()` refuses anything else with a reason; the caller then keeps the stored text untouched.
 """
 from __future__ import annotations
 
 import math
 
+from .stage import MAX_OFFSET
 from .projector import FITS, MAX_RASTER, MAX_THROW, MIN_RASTER, MIN_THROW, Projector, legacy_roll, raster_for, throw_from_fov
 
-VERSION = 3
-READS = (1, 2, 3)
+VERSION = 4
+READS = (1, 2, 3, 4)
 KEY = "mapping.setup"
 TABS = ("surfaces", "projectors")
 VIEWS = ("perspective", "front", "side", "top")
@@ -96,6 +102,15 @@ def validate(raw, clip_aspect: float | None = None) -> dict:
         if _type(k, str, "assignment key").partition(":")[0] not in seen:
             raise SetupError(f"assignment {k!r} names no saved source")
         out["assignments"][k] = _int(uv, "UV set")
+    out["placements"] = {}
+    for k, d in _type(raw.get("placements", {}), dict, "placements").items():
+        if _type(k, str, "placement key").partition(":")[0] not in seen:
+            raise SetupError(f"placement {k!r} names no saved source")
+        d = _vec(d, "placement")
+        if not all(abs(c) <= MAX_OFFSET for c in d):
+            raise SetupError(f"placement {k!r} is further than {MAX_OFFSET:g} m")
+        if any(d):
+            out["placements"][k] = d
     clip = raw.get("clip")
     out["clip"] = None if clip is None else _int(clip, "clip")
     out["tab"] = raw.get("tab", "surfaces")

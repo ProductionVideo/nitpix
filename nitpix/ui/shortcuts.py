@@ -63,13 +63,13 @@ SECTIONS = {
         ("Scroll  pinch", "Zoom"),
         ("F", "Frame the whole stage"),
         ("Space", "Play / pause"),
-        ("Drag a Body / Target value", "Adjust horizontally; Shift for fine, ⌘/Ctrl for coarse; Esc cancels; one Undo per drag"),
+        ("Drag a Position / Body / Target value", "Adjust horizontally; Shift for fine, ⌘/Ctrl for coarse; Esc cancels; one Undo per drag"),
         ("← →  ⇧← ⇧→", "Step one frame / one second"),
         ("Home  End", "First / last frame"),
         (f"{MOD}-click  ⇧-click", "Select several objects in the list"),
-        ("Drag an arrow", "Projectors: move the projector along X, Y or Z"),
-        ("Esc", "Projectors: cancel picking or a drag; leave look-through"),
-        (f"{MOD}Z  ⇧{MOD}Z", "Projectors: undo / redo a projector edit"),
+        ("Drag an arrow", "Move the selected objects (Surfaces) or the projector along X, Y or Z"),
+        ("Esc", "Cancel picking or a drag; leave look-through"),
+        (f"{MOD}Z  ⇧{MOD}Z", "Undo / redo the last placement or projector edit"),
     ]),
 }
 EVERYWHERE = ("Everywhere", "", [
