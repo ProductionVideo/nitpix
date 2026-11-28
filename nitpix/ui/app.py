@@ -1823,6 +1823,9 @@ def run(project: str | None = None) -> int:
         if os.environ.get("NITPIX_SCREENSHOT_LAYOUT") and win.session.project:
             from .setupcheck import run_layout
             run_layout(app, win, shot)
+        elif os.environ.get("NITPIX_SCREENSHOT_SHOWCASE") and win.session.project:
+            from .setupcheck import run_showcase
+            run_showcase(app, win, shot)
         elif os.environ.get("NITPIX_SCREENSHOT_SETUP") and win.session.project:
             from .setupcheck import run as setup_check
             setup_check(app, win, shot)

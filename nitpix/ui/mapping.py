@@ -283,6 +283,7 @@ class MappingScreen(QWidget):
         self.hint_lab.setProperty("faint", True)
         self.hint_lab.setToolTip(CAMERA_HINT)
         info.addWidget(self.hint_lab, 1)
+        info.addStretch(0)                                    # the hint goes after the first orbit: the space, not Reset view
         self.reset_view_btn = btn("Reset view", "Front perspective view, whole stage", lambda: self.frame_all(reset=True))
         info.addWidget(self.reset_view_btn)
         ll.addLayout(info)

@@ -527,3 +527,63 @@ def run_layout(app, win, shot: str):
         if i + 1 < len(steps):
             QTimer.singleShot(wait, lambda: go(i + 1))
     QTimer.singleShot(1500, go)
+
+
+def run_showcase(app, win, shot: str):
+    """README screenshots (tools/make_showcase.py makes the project): Surfaces, moving an object,
+    the projector and Review, from the app as it runs. `shot` names them: <shot>-surfaces.png ..."""
+    base = os.path.splitext(shot)[0]
+    steps, said = [], []
+
+    def ms():
+        return win.mapping
+
+    def add(fn, wait=600):
+        steps.append((fn, wait))
+
+    def look(label):
+        win.grab().save(f"{base}-{label}.png")
+        said.append(label)
+
+    def wait_restore(limit=300):
+        m = ms()
+        if (m is None or m._batch is not None or not m.view.loaded or m.playhead.pending) and limit > 0:
+            return QTimer.singleShot(100, lambda: wait_restore(limit - 1))
+
+    def flagged():
+        """A review clip with automated detections, and a frame inside the first one."""
+        p = win.session.project
+        r = p.q1("SELECT asset_id, frame_in FROM findings WHERE kind='detected' AND auto_result IN ('warning','fail') "
+                 "AND frame_in IS NOT NULL ORDER BY asset_id LIMIT 1")
+        return (r["asset_id"], r["frame_in"] + 3) if r else (None, None)
+
+    def keys(*names):
+        return [o.key for o in ms().stage.objects if o.display in names]
+
+    add(lambda: (win.showNormal(), win.resize(1600, 1000), win.nav["mapping"].click()), 800)
+    add(wait_restore, 3000)
+    add(lambda: (ms().hint_lab.hide(), ms().tabs.setCurrentIndex(0), ms().select([])), 600)
+    add(lambda: look("surfaces"), 10)
+    add(lambda: ms().select(keys("Side_R")), 700)
+    add(lambda: look("positioning"), 10)
+    add(lambda: (ms().select([]), ms().tabs.setCurrentIndex(1)), 900)
+    add(lambda: look("projectors"), 10)
+    add(lambda: (ms().tabs.setCurrentIndex(0), win.show_asset(flagged()[0]) if flagged()[0] else None), 1500)
+    add(lambda: (win.review.seek(flagged()[1]) if flagged()[0] else None, win.review.tabs.setCurrentIndex(0)), 1500)
+    add(lambda: look("review"), 10)
+
+    def end():
+        print("showcase: " + ", ".join(said), flush=True)
+        win.close()
+        app.quit()
+    add(end, 0)
+
+    def go(i=0):
+        fn, wait = steps[i]
+        try:
+            fn()
+        except Exception as e:
+            print(f"showcase: step {i} failed: {type(e).__name__}: {e}", flush=True)
+        if i + 1 < len(steps):
+            QTimer.singleShot(wait, lambda: go(i + 1))
+    QTimer.singleShot(1500, go)

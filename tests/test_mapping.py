@@ -857,6 +857,9 @@ class ProjectorsTab(_Screen):
         self.assertTrue(all(p == positions[0] for p in positions))
         reset = ms.reset_view_btn
         self.assertGreaterEqual(reset.parentWidget().width() - reset.geometry().right(), 12)
+        ms.hint_lab.hide()                                                    # after the first orbit
+        pump(self.app, timeout=0.02)
+        self.assertLessEqual(reset.width(), reset.sizeHint().width() + 2)     # Reset view keeps its size
 
     def test_removing_the_projector_shows_add_without_scrolling(self):
         ms = self.ms
